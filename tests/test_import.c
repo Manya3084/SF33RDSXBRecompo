@@ -332,6 +332,42 @@ int main(void)
         expect(run_ok(path, dir, SF_SHADER_TOOL, 1, "extract xbox iso") == 0, "iso import");
         free(dir);
     }
+    {
+        uint8_t *unaligned = malloc(iso_n);
+        expect(unaligned != NULL, "copy synthetic xbox image");
+        if (unaligned) {
+            FILE *fp;
+            memcpy(unaligned, iso, iso_n);
+            wu32(unaligned + 4096u + 32u * 2048u + 0x18u, 88);
+            wu32(unaligned + 4096u + 34u * 2048u + 8u, 56);
+            snprintf(path, sizeof path, "/tmp/sf33rd-test-unaligned.iso");
+            fp = fopen(path, "wb");
+            expect(fp && fwrite(unaligned, 1, iso_n, fp) == iso_n, "write unaligned iso");
+            if (fp) {
+                fclose(fp);
+            }
+            img = sf_xdvdfs_open(path, err, sizeof err);
+            expect(img != NULL, "open unaligned xbox xdvdfs");
+            if (img) {
+                expect(sf_xdvdfs_find(img, "XB_HostPC/SF33RDXB.AFS", &ent, err, sizeof err) == 0 && ent.size == 4, "find afs in unaligned dir");
+                expect(sf_xdvdfs_find(img, "media/Shaders/dummy.xvu", &ent, err, sizeof err) == 0, "find shader in unaligned iso");
+                sf_xdvdfs_close(img);
+            }
+            dir = make_dir();
+            if (dir) {
+                expect(run_ok(path, dir, NULL, 0, "extract unaligned xbox iso") == 0, "unaligned iso import");
+                free(dir);
+            }
+            wu32(unaligned + 4096u + 32u * 2048u + 0x18u, 14);
+            fp = fopen(path, "wb");
+            expect(fp && fwrite(unaligned, 1, iso_n, fp) == iso_n, "write undersized dir iso");
+            if (fp) {
+                fclose(fp);
+            }
+            expect(sf_xdvdfs_open(path, err, sizeof err) == NULL, "reject dir smaller than DIR_MIN");
+            free(unaligned);
+        }
+    }
     dir = make_dir();
     snprintf(path, sizeof path, "/tmp/sf33rd-tree.zip");
     expect(write_tree_zip(path, iso, iso_n, 0, 0) == 0, "write zip");
@@ -493,6 +529,7 @@ int main(void)
     }
     free(iso);
     unlink("/tmp/sf33rd-test-image.iso");
+    unlink("/tmp/sf33rd-test-unaligned.iso");
     unlink("/tmp/sf33rd-tree.zip");
     unlink("/tmp/sf33rd-iso.zip");
     unlink("/tmp/sf33rd-ps2.zip");
