@@ -11,6 +11,10 @@
 #include <unistd.h>
 
 #define SECTOR 2048u
+/* Repacked XISO images often store the exact byte count of a directory
+ * table instead of rounding up to a 2048-byte sector boundary. Each entry
+ * needs a 14-byte header plus at least one filename byte. */
+#define DIR_MIN 15u
 #define DIR_MAX (1u << 20)
 #define MAGIC "MICROSOFT*XBOX*MEDIA"
 #define MAGIC_LEN 20
@@ -102,16 +106,21 @@ static int parse_ent(const uint8_t *dir, uint32_t dir_n, uint32_t off, DirEnt *e
     return 0;
 }
 
+static int valid_dir_size(uint32_t size)
+{
+    return size >= DIR_MIN && size <= DIR_MAX;
+}
+
 static int load_dir(SfXdvdfs *img, uint32_t sector, uint32_t size, uint8_t **out, char *err, size_t err_n)
 {
     uint64_t off;
     uint8_t *buf;
-    if (size == 0 || (size % SECTOR) != 0 || size > DIR_MAX) {
+    if (!valid_dir_size(size)) {
         sf_set_err(err, err_n, "Xbox directory size is not usable");
         return -1;
     }
     off = img->base + (uint64_t)sector * SECTOR;
-    if (off + size > img->file_size) {
+    if (off > img->file_size || size > img->file_size - off) {
         sf_set_err(err, err_n, "Xbox directory runs past the end of the image");
         return -1;
     }
@@ -147,11 +156,12 @@ static int accept_hit(int fd, uint64_t file_size, uint64_t hit, uint64_t *base, 
     }
     sector = ru32(fields);
     dsize = ru32(fields + 4);
-    if (sector == 0 || dsize == 0 || (dsize % SECTOR) != 0 || dsize > DIR_MAX) {
+    if (sector == 0 || !valid_dir_size(dsize)) {
         return 0;
     }
     vol = hit - 0x10000;
-    if (vol + (uint64_t)sector * SECTOR + dsize > file_size) {
+    if ((uint64_t)sector * SECTOR > file_size - vol ||
+        dsize > file_size - vol - (uint64_t)sector * SECTOR) {
         return 0;
     }
     *base = vol;
